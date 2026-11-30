@@ -1,140 +1,138 @@
-# 🤖 Bot de Stickers para WhatsApp (`dcss-stickers`)
+# 🎨 WhatsApp Çıkartma Botu
 
-Convierte cualquier **imagen**, **video corto**, **GIF** o **enlace de X (Twitter)** que envíes a un grupo de WhatsApp en un **sticker** (manteniendo su forma original con bordes transparentes).
+X (Twitter) linklerini, fotoğrafları, videoları ve GIF'leri **WhatsApp çıkartmasına** çeviren, istersen fotoğrafın **arka planını silip sadece kişiyi bırakan** küçük, kendi sunucunda çalışan bir bot.
 
----
-
-## 📋 Antes de empezar: ¿qué necesitas?
-
-1. **Un computador** (Windows, Mac o Linux) o **un celular Android viejo** (con Termux) donde dejar el bot encendido.
-   > ⚠️ **Importante:** Mientras la ventana/terminal donde arrancaste el bot esté abierta, el bot funciona. Si apagas el PC o cierras esa ventana, el bot se detiene hasta que lo vuelvas a abrir.
-2. **Una cuenta de WhatsApp** (puede ser un número secundario solo para el bot, o tu propio WhatsApp).
+> 🇬🇧 *A small self-hosted WhatsApp bot that turns X/Twitter links, photos, videos and GIFs into stickers — and with `!kes` removes the photo background (local AI, no external API). Runs in a resource-limited Docker container, only in groups you allow.*
 
 ---
 
-## 🛠️ Paso 1: Instalar los programas necesarios (solo se hace una vez)
+## ✨ Özellikler
 
-Abre la terminal de tu equipo:
-- **En Windows:** Presiona la tecla `Windows`, escribe **`PowerShell`** y ábrelo.
-- **En Mac:** Presiona `Cmd + Espacio`, escribe **`Terminal`** y ábrelo.
+| | |
+|---|---|
+| 🐦 **X / Twitter linkleri** | Tweet'teki GIF, video ya da fotoğrafı indirip çıkartma yapar (önce fxtwitter, olmazsa yt-dlp) |
+| 🖼️ **Fotoğraf & video** | Gruba atılan fotoğraf, video ve GIF'ler çıkartmaya dönüşür |
+| ✂️ **`!kes` — arka plan silme** | Fotoğraftaki kişiyi keser, arka planı şeffaf yapar. Yapay zeka modeli **sunucunun içinde** çalışır, fotoğraf hiçbir siteye gönderilmez |
+| 🔒 **Sadece izinli gruplar** | Bot yalnızca `.env`'de listelediğin gruplarda çalışır; özel sohbetlere ve diğer gruplara dokunmaz |
+| 📐 **WhatsApp sınırlarına uyar** | 512×512, animasyonlu ≤ 500 KB, sabit ≤ 100 KB — gerekirse kaliteyi/süreyi otomatik düşürür |
+| 🪶 **Hafif** | Boşta ~70–150 MB RAM. Docker'da 1 GB RAM / yarım çekirdek sınırıyla çalışır, port açmaz |
+| 🇹🇷 **Türkçe** | Tüm bot mesajları Türkçe |
 
-Luego copia y pega **todo el bloque** correspondiente a tu sistema y presiona `Enter`:
+## 💬 Kullanım
 
-### 🪟 Windows (PowerShell)
-```powershell
-winget install Git.Git OpenJS.NodeJS.LTS Gyan.FFmpeg yt-dlp.yt-dlp
+| Gruba gönderdiğin | Sonuç |
+|---|---|
+| Bir tweet linki | Tweet'teki medya çıkartma olarak gelir |
+| Fotoğraf / video / GIF | Çıkartma olarak gelir |
+| Fotoğraf + açıklamaya **`!kes`** | Arka planı silinmiş çıkartma |
+| Bir fotoğrafa **Yanıtla** → **`!kes`** | O fotoğraf kesilir |
+| Fotoğraflı tweet linki + **`!kes`** | Tweet'teki fotoğraflar kesilir |
+| Video / GIF + **`!kes`** | Kesme yapılmaz, bot uyarır (videoda model çalıştırılmaz) |
+| **`!id`** *(sadece bot hesabının sahibi)* | Grubun kimliğini (JID) yazar — kurulumda lazım |
+
+Bot işlerken mesaja ⏳, bitince ✅, hata olursa ❌ tepkisi bırakır.
+
+## ⚙️ Nasıl çalışır?
+
 ```
-*(Si te pide confirmar o aceptar términos, escribe `Y` y presiona `Enter`. Cuando termine, **cierra PowerShell y ábrelo de nuevo**.)*
-
-### 🍎 Mac (Terminal)
-*(Si no tienes Homebrew instalado, primero instálalo desde https://brew.sh)*
-```bash
-brew install git node ffmpeg yt-dlp
+Mesaj ──► izinli grup mu? ──► link / medya / !kes var mı?
+                                   │
+              ┌────────────────────┼─────────────────────┐
+              ▼                    ▼                     ▼
+        X linki indir        medyayı indir       !kes: rembg ile
+     (fxtwitter / yt-dlp)                         arka planı sil
+              └────────────────────┼─────────────────────┘
+                                   ▼
+                 ffmpeg ► 512×512 WebP + çıkartma bilgisi
+                                   ▼
+                           çıkartmayı gönder
 ```
 
-### 🐧 Linux (Ubuntu / Debian)
-```bash
-sudo apt update && sudo apt install -y git nodejs npm ffmpeg pipx
-pipx install yt-dlp
-```
+- **WhatsApp bağlantısı:** [Baileys](https://github.com/WhiskeySockets/Baileys) — bot, WhatsApp'a "Bağlı cihaz" olarak bağlanır (WhatsApp Web gibi).
+- **Arka plan silme:** [rembg](https://github.com/danielgatis/rembg) + `u2net_human_seg` modeli (insanı tutar, eşyaları siler). Her istekte ayrı bir süreç olarak çalışır ve iş bitince kapanır; model RAM'de sürekli durmaz.
+- **İşler sırayla:** Aynı anda tek dönüştürme yapılır, tek çekirdekli sunucuları boğmaz.
 
-### 📱 Celular Android viejo (usando Termux)
-1. Descarga **Termux** desde [F-Droid](https://f-droid.org/packages/com.termux/) (no uses la versión de Play Store porque está desactualizada).
-2. Ábrelo y ejecuta:
-```bash
-pkg update && pkg upgrade -y
-pkg install -y git nodejs ffmpeg python
-pip install yt-dlp
-```
+## 🚀 Kurulum
 
----
+### Seçenek A — Docker (sunucu için önerilen)
 
-## 📥 Paso 2: Descargar el bot e instalarlo
-
-En la misma terminal, copia y pega línea por línea:
+Gerekenler: Docker + Docker Compose. Port açmaya gerek yok.
 
 ```bash
-git clone https://github.com/Daniel-Cossio/whatsapp-sticker-bot.git
+git clone https://github.com/<kullanici-adin>/whatsapp-sticker-bot.git
 cd whatsapp-sticker-bot
+cp .env.example .env
+mkdir -m 700 auth_info
+
+docker compose up -d --build     # ilk hazırlık 5–10 dk (model imaja gömülür)
+docker compose logs -f           # QR kodu burada çıkar
+```
+
+1. Telefonda **WhatsApp → ⋮ → Bağlı cihazlar → Cihaz bağla** ile QR'ı okut.
+2. `WhatsApp'a bağlandı.` yazısını görünce `Ctrl+C` (bot arka planda çalışmaya devam eder).
+3. Botun çalışacağı gruba **bot hesabının telefonundan** `!id` yaz, gelen JID'yi `.env` içindeki `ALLOWED_GROUP_JIDS` satırına ekle.
+4. Ayarı uygulamak için: `docker compose up -d --force-recreate` *(`restart` yeni ayarı okumaz)*.
+
+### Seçenek B — Kendi bilgisayarında
+
+Gerekenler: Node.js ≥ 20, ffmpeg, yt-dlp; `!kes` için Python ≥ 3.11.
+
+```bash
 npm install
+cp .env.example .env
+
+# !kes için (isteğe bağlı)
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-cutout.txt
+
+npm start
 ```
 
-Ahora crea tu archivo de configuración:
-- **En Windows (PowerShell):**
-  ```powershell
-  copy .env.example .env
-  ```
-- **En Mac / Linux / Termux:**
-  ```bash
-  cp .env.example .env
-  ```
+QR ve `!id` adımları Docker ile aynı.
 
-*(Opcional)* Si quieres cambiar el nombre del pack de stickers o el autor, abre el archivo `.env` con el **Bloc de notas** (Windows) o **TextEdit** (Mac) y edita estas dos líneas:
-```env
-STICKER_PACK_NAME=dcss-stickers
-STICKER_AUTHOR=dcss
+## 🔧 Ayarlar (`.env`)
+
+| Değişken | Varsayılan | Açıklama |
+|---|---|---|
+| `ALLOWED_GROUP_JIDS` | — | Botun çalışacağı grupların JID'leri, virgülle ayrılır. **Boşsa bot hiçbir grupta çalışmaz** |
+| `ALLOWED_USER_JIDS` | — | Özel sohbet izni (önerilmez, boş bırak) |
+| `STICKER_PACK_NAME` / `STICKER_AUTHOR` | — | Çıkartmanın paket adı / yazarı |
+| `MAX_VIDEO_SECONDS` | `8` | Animasyonlu çıkartmanın en uzun süresi |
+| `MAX_INPUT_MB` | `30` | İşlenecek en büyük dosya |
+| `CUTOUT_ENABLED` | `true` | `!kes` özelliğini aç/kapat |
+| `CUTOUT_MODEL` | `u2net_human_seg` | `isnet-general-use` eşyaları da tutar ama daha çok RAM ister |
+| `PAIRING_PHONE` | — | QR yerine 8 haneli kodla bağlanmak için numara (ülke koduyla, `+` olmadan) |
+
+## 📊 Kaynak kullanımı
+
+Yarım çekirdek / 1 GB sınırlı konteynerde ölçüldü:
+
+| Durum | RAM | Süre |
+|---|---|---|
+| Boşta | ~70–150 MB | — |
+| Normal çıkartma | kısa süreli artış | 2–5 sn |
+| `!kes` | en fazla ~540 MB | ~4 sn |
+
+Docker imajı ~2.4 GB (Python + yapay zeka modeli dahil). İlk `!kes` gecikmesin diye model ve derleme önbelleği imaj hazırlanırken oluşturulur.
+
+## 🔐 Güvenlik ve gizlilik
+
+- **`auth_info/` = WhatsApp oturumun.** Bu klasöre sahip olan biri hesabına bağlı cihaz gibi bağlanabilir. Asla paylaşma, git'e ekleme (`.gitignore`'da). Sunucuda `chmod 700` ile koru.
+- **Acil durum düğmesi:** Telefonda **Bağlı cihazlar → Çıkış yap** dediğin an oturum geçersiz olur.
+- **Görseller saklanmaz.** Medya birkaç saniyeliğine geçici klasöre yazılır ve iş bitince silinir.
+- **Diğer sohbetler işlenmez.** Bot izinli olmayan sohbetlerdeki mesajları okumadan yok sayar; mesaj içeriği loglanmaz.
+- **Kendi numaranla mı, ayrı numarayla mı?** Bot bağlı olduğu hesabın tüm yeni mesajlarını *teknik olarak* alır. Sunucuya tam güvenmiyorsan botu ayrı bir numarayla (ör. WhatsApp Business + ikinci hat) kullan.
+
+> ⚠️ **Uyarı:** Bu proje WhatsApp'ın resmi API'sini değil, gayriresmi bir istemciyi (Baileys) kullanır; bu WhatsApp kullanım koşullarına aykırıdır ve hesap kısıtlanabilir. Kişisel, düşük hacimli kullanım içindir: toplu mesaj atmaz, kendiliğinden kimseye yazmaz. Kullanım sorumluluğu sana aittir. İndirdiğin içeriklerin telif hakları sahiplerine aittir.
+
+## 🧪 Testler
+
+```bash
+npm test
 ```
 
----
+Çıkartma dönüştürme, `!kes` komut algılama, video reddi ve (rembg kuruluysa) gerçek arka plan silme testleri.
 
-## 📱 Paso 3: Conectar tu WhatsApp (Escanear QR)
+## 🙏 Teşekkür
 
-1. Arranca el bot ejecutando:
-   ```bash
-   npm start
-   ```
-2. En la pantalla aparecerá un **código QR grande**.
-3. Abre **WhatsApp en tu teléfono** → toca **Menú (⋮) / Configuración** → **Dispositivos vinculados** → **Vincular un dispositivo** → apunta la cámara al QR de la pantalla.
-4. Cuando veas el mensaje **`[StickerBot] Conectado a WhatsApp correctamente.`**, ya está vinculado.
-
----
-
-## 👥 Paso 4: Configurar tu grupo privado de stickers
-
-Para que el bot no le responda a todo el mundo, solo funciona en el grupo que tú elijas:
-
-1. Crea un **grupo nuevo en WhatsApp** (por ejemplo, llamado *"Mis Stickers"*).
-   - Si usas un número secundario para el bot, agrégalo al grupo.
-   - Si usas tu propio WhatsApp, crea el grupo con alguien de confianza y luego si quieres lo sacas para quedarte solo tú.
-2. Envía este mensaje exacto dentro del grupo:
-   ```text
-   !id
-   ```
-3. El bot te responderá con un código parecido a `120363000000000000@g.us`. **Cópialo.**
-4. Abre el archivo `.env` (con el Bloc de notas / TextEdit) y pégalo después del `=`:
-   ```env
-   ALLOWED_GROUP_JIDS=120363000000000000@g.us
-   ```
-5. **Guarda el archivo `.env`**, vuelve a la terminal, detén el bot presionando **`Ctrl + C`** y vuelve a arrancarlo:
-   ```bash
-   npm start
-   ```
-
----
-
-## 🎉 ¡Listo! ¿Cómo se usa?
-
-Envía al grupo autorizado cualquiera de estas cosas:
-- 🖼️ **Una foto o imagen** → te devuelve un sticker estático.
-- 🎞️ **Un GIF o video corto** (máx. 8 segundos) → te devuelve un sticker animado.
-- 🐦 **Un link de X / Twitter** (de una foto, GIF o video) → lo descarga y te lo convierte en sticker.
-
-El bot reacciona a tu mensaje para avisarte:
-- `⏳` Procesando...
-- `✅` ¡Sticker enviado!
-- `❌` Hubo un error (ej. el enlace no tiene imagen/video o el tweet es privado).
-
----
-
-## ❓ Preguntas frecuentes
-
-- **¿Tengo que escanear el QR cada vez que lo abro?**
-  No. La sesión se guarda en la carpeta `auth_info/`. La próxima vez que ejecutes `npm start` dentro de la carpeta `whatsapp-sticker-bot`, se conecta solo.
-- **¿Cómo lo dejo encendido 24/7 sin tener que dejar mi PC prendido?**
-  Puedes montarlo gratis en:
-  - **Un celular Android viejo** con **Termux** conectado al cargador.
-  - **Una Raspberry Pi / Mini PC** en casa.
-  - **Oracle Cloud (Always Free)** o **Google Cloud (`e2-micro` Free Tier)** si tienes tarjeta para verificar la cuenta (costo $0/mes).
-  *(Evita planes gratuitos de Vercel, Netlify o Render/Koyeb sin disco persistente, porque apagan el bot o borran `auth_info/` al reiniciar.)*
-- **Me sale error de `ffmpeg` o `yt-dlp`:**
-  Asegúrate de haber cerrado y vuelto a abrir la terminal después del Paso 1. En Windows, si `yt-dlp` sigue sin reconocerse, revisa que esté instalado ejecutando `yt-dlp --version`.
+Bu proje, [Daniel-Cossio/whatsapp-sticker-bot](https://github.com/Daniel-Cossio/whatsapp-sticker-bot) üzerine kuruldu. Üstüne eklenenler: `!kes` arka plan silme, Docker kurulumu ve kaynak sınırları, sadece-grup izni, dosya boyutu / zaman aşımı sınırları, iş kuyruğu, Türkçe mesajlar, kodla eşleştirme, Baileys 7 (LID) desteği.

@@ -7,3 +7,5 @@ auth_info/
 *.pid
 tmp/
 .DS_Store
+.venv/
+__pycache__/

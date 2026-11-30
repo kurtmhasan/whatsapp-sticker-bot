@@ -1,0 +1,22 @@
+# Sunucuyu başka projelerle paylaşıyorsan onları korumak için sıkı sınırlar:
+# - port açılmaz (bot WhatsApp'a kendisi bağlanır)
+# - en fazla 1 GB RAM (!kes sırasında ~800 MB'a çıkar, normalde ~150 MB), yarım çekirdek
+# - loglar en fazla 10 MB yer kaplar
+services:
+  sticker-bot:
+    build: .
+    image: sticker-bot:local
+    container_name: sticker-bot
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./auth_info:/app/auth_info
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 0.5
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

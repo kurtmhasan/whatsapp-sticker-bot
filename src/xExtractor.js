@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { BotError } from './errors.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -30,14 +31,22 @@ export function extractXStatusUrl(text) {
  * @param {string} url
  * @returns {Promise<Buffer>}
  */
-async function downloadBuffer(url) {
+async function downloadBuffer(url, maxBytes) {
   const res = await fetch(url, {
     headers: { 'User-Agent': 'whatsapp-sticker-bot/1.0' },
+    signal: AbortSignal.timeout(60_000),
   });
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status} al descargar ${url}`);
+    throw new Error(`HTTP ${res.status} while downloading ${url}`);
+  }
+  const declared = Number(res.headers.get('content-length') || 0);
+  if (maxBytes && declared > maxBytes) {
+    throw new BotError('Bu medya çok büyük, çıkartma yapamıyorum.');
   }
   const arrayBuf = await res.arrayBuffer();
+  if (maxBytes && arrayBuf.byteLength > maxBytes) {
+    throw new BotError('Bu medya çok büyük, çıkartma yapamıyorum.');
+  }
   return Buffer.from(arrayBuf);
 }
 
@@ -47,12 +56,14 @@ async function downloadBuffer(url) {
  * @param {string} ytdlpPath
  * @returns {Promise<Array<{ kind: 'video', buffer: Buffer, ext: string }>>}
  */
-async function downloadWithYtDlp(url, ytdlpPath) {
+async function downloadWithYtDlp(url, ytdlpPath, maxBytes) {
   const workDir = await mkdtemp(join(tmpdir(), 'wsb-ytdlp-'));
   const outputTemplate = join(workDir, 'media.%(ext)s');
   try {
     await execFileAsync(ytdlpPath, [
       '--no-playlist',
+      '--max-filesize',
+      String(maxBytes || 30 * 1024 * 1024),
       '-f',
       'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
       '--merge-output-format',
@@ -60,7 +71,7 @@ async function downloadWithYtDlp(url, ytdlpPath) {
       '-o',
       outputTemplate,
       url,
-    ]);
+    ], { timeout: 120_000 });
     const filePath = join(workDir, 'media.mp4');
     const buffer = await readFile(filePath);
     return [{ kind: 'video', buffer, ext: 'mp4' }];
@@ -79,15 +90,17 @@ async function downloadWithYtDlp(url, ytdlpPath) {
 export async function fetchMediaFromX(textOrUrl, options = {}) {
   const parsed = extractXStatusUrl(textOrUrl);
   if (!parsed) {
-    throw new Error('No se encontró un enlace válido de X/Twitter.');
+    throw new BotError('Geçerli bir X/Twitter linki bulamadım.');
   }
 
   const ytdlpPath = options.ytdlpPath || 'yt-dlp';
+  const maxBytes = options.maxBytes;
   const apiUrl = `https://api.fxtwitter.com/${parsed.user}/status/${parsed.statusId}`;
 
   try {
     const res = await fetch(apiUrl, {
       headers: { 'User-Agent': 'whatsapp-sticker-bot/1.0' },
+      signal: AbortSignal.timeout(20_000),
     });
     if (res.ok) {
       const data = await res.json();
@@ -96,10 +109,10 @@ export async function fetchMediaFromX(textOrUrl, options = {}) {
         const results = [];
         for (const item of mediaAll) {
           if (item.type === 'photo' && item.url) {
-            const buffer = await downloadBuffer(item.url);
+            const buffer = await downloadBuffer(item.url, maxBytes);
             results.push({ kind: 'image', buffer, ext: 'jpg' });
           } else if ((item.type === 'video' || item.type === 'gif') && item.url) {
-            const buffer = await downloadBuffer(item.url);
+            const buffer = await downloadBuffer(item.url, maxBytes);
             results.push({ kind: 'video', buffer, ext: 'mp4' });
           }
         }
@@ -108,9 +121,17 @@ export async function fetchMediaFromX(textOrUrl, options = {}) {
         }
       }
     }
-  } catch {
-    // Fall through to yt-dlp fallback
+  } catch (err) {
+    if (err instanceof BotError) throw err;
+    // Otherwise fall through to yt-dlp fallback
   }
 
-  return downloadWithYtDlp(parsed.url, ytdlpPath);
+  try {
+    return await downloadWithYtDlp(parsed.url, ytdlpPath, maxBytes);
+  } catch (err) {
+    console.error('[StickerBot] yt-dlp failed:', err.message);
+    throw new BotError(
+      'Bu gönderiden medya indiremedim. Gönderi gizli/silinmiş olabilir ya da içinde video/GIF/fotoğraf yok.',
+    );
+  }
 }

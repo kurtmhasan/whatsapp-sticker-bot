@@ -9,6 +9,8 @@ const execFileAsync = promisify(execFile);
 
 const STATIC_LIMIT_BYTES = 100 * 1024;
 const ANIMATED_LIMIT_BYTES = 500 * 1024;
+// Kill ffmpeg if it hangs so one bad file can't block the bot / hog the CPU.
+const FFMPEG_OPTS = { timeout: 90_000 };
 
 /**
  * Build WhatsApp-compatible EXIF metadata buffer for stickers.
@@ -117,7 +119,7 @@ export async function convertToSticker(inputBuffer, options) {
           '-q:v',
           String(quality),
           outputPath,
-        ]);
+        ], FFMPEG_OPTS);
         webpBuffer = await readFile(outputPath);
         if (webpBuffer.length <= STATIC_LIMIT_BYTES) break;
       }
@@ -148,7 +150,7 @@ export async function convertToSticker(inputBuffer, options) {
           '-q:v',
           String(pass.quality),
           outputPath,
-        ]);
+        ], FFMPEG_OPTS);
         webpBuffer = await readFile(outputPath);
         if (webpBuffer.length <= ANIMATED_LIMIT_BYTES) break;
       }
