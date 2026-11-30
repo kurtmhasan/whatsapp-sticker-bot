@@ -10,18 +10,17 @@ import { config } from './config.js';
 import { removeBackground } from './cutout.js';
 import { convertToSticker } from './stickerConverter.js';
 import { BotError } from './errors.js';
+import { createJobQueue } from './queue.js';
 import { extractXStatusUrl, fetchMediaFromX } from './xExtractor.js';
 
 const logger = pino({ level: 'warn' });
 const groupSubjectCache = new Map();
+// One queue for every linked number: a second number never adds parallel load.
+const jobQueue = createJobQueue({ maxPerUser: config.maxPendingPerUser });
 
-// Process one conversion at a time: small (often shared) VPSes have a single
-// CPU core, so never run several ffmpeg / AI jobs in parallel.
-let queue = Promise.resolve();
-function enqueue(task) {
-  const run = queue.then(task, task);
-  queue = run.catch(() => {});
-  return run;
+/** Log prefix; names the number only when more than one is linked. */
+function tag(account) {
+  return config.accounts.length > 1 ? `[StickerBot:${account.name}]` : '[StickerBot]';
 }
 
 const CUT_COMMAND_REGEX = /^!kes\b/i;
@@ -119,24 +118,25 @@ async function getGroupSubject(sock, jid) {
 }
 
 /**
- * Check whether a chat JID is authorized to use the bot.
+ * Check whether a chat JID is authorized to use the bot on this number.
  * @param {ReturnType<typeof makeWASocket>} sock
  * @param {string} remoteJid
+ * @param {(typeof config.accounts)[number]} account
  * @returns {Promise<boolean>}
  */
-async function isAuthorizedChat(sock, remoteJid) {
+async function isAuthorizedChat(sock, remoteJid, account) {
   if (!remoteJid || remoteJid === 'status@broadcast') return false;
 
   if (remoteJid.endsWith('@g.us')) {
-    if (config.allowedGroupJids.includes(remoteJid)) return true;
-    if (config.allowedGroupNames.length > 0) {
+    if (account.allowedGroupJids.includes(remoteJid)) return true;
+    if (account.allowedGroupNames.length > 0) {
       const subject = await getGroupSubject(sock, remoteJid);
-      return config.allowedGroupNames.includes(subject);
+      return account.allowedGroupNames.includes(subject);
     }
     return false;
   }
 
-  return config.allowedUserJids.includes(remoteJid);
+  return account.allowedUserJids.includes(remoteJid);
 }
 
 /**
@@ -158,8 +158,9 @@ async function react(sock, jid, key, emoji) {
  * Process a single incoming WhatsApp message.
  * @param {ReturnType<typeof makeWASocket>} sock
  * @param {import('@whiskeysockets/baileys').proto.IWebMessageInfo} msg
+ * @param {(typeof config.accounts)[number]} account
  */
-async function handleMessage(sock, msg) {
+async function handleMessage(sock, msg, account) {
   const remoteJid = msg.key?.remoteJid;
   if (!remoteJid || remoteJid === 'status@broadcast') return;
 
@@ -174,7 +175,7 @@ async function handleMessage(sock, msg) {
   // Leave a short trace for commands (no message content) to ease debugging.
   if (text.startsWith('!')) {
     console.log(
-      `[StickerBot] Komut alındı: ${text.split(/\s/)[0].toLowerCase()} sohbet=${remoteJid} benden=${Boolean(msg.key.fromMe)}`,
+      `${tag(account)} Komut alındı: ${text.split(/\s/)[0].toLowerCase()} sohbet=${remoteJid} benden=${Boolean(msg.key.fromMe)}`,
     );
   }
 
@@ -186,14 +187,14 @@ async function handleMessage(sock, msg) {
     await sock.sendMessage(
       remoteJid,
       {
-        text: `Grup: "${subject}"\nJID: ${remoteJid}\n\nBunu .env dosyasındaki ALLOWED_GROUP_JIDS satırına yapıştır.`,
+        text: `Grup: "${subject}"\nJID: ${remoteJid}\n\nBunu .env dosyasındaki ${account.envPrefix}ALLOWED_GROUP_JIDS satırına yapıştır.`,
       },
       { quoted: msg },
     );
     return;
   }
 
-  const authorized = await isAuthorizedChat(sock, remoteJid);
+  const authorized = await isAuthorizedChat(sock, remoteJid, account);
   if (!authorized) return;
 
   let sourceMsg = msg;
@@ -229,10 +230,42 @@ async function handleMessage(sock, msg) {
     return;
   }
 
-  await react(sock, remoteJid, msg.key, '⏳');
-  await enqueue(() =>
-    processMedia(sock, msg, remoteJid, mediaSpec, maxBytes, { cut, sourceMsg }),
-  );
+  // Count per person: in groups the participant, in private chats the chat itself.
+  const sender = `${account.name}:${msg.key.fromMe ? 'me' : msg.key.participant || remoteJid}`;
+  // The job waits until ⏳ is sent, so ⏳ can never arrive after ⚙️ and hide it.
+  let markAcked;
+  const acked = new Promise((resolve) => {
+    markAcked = resolve;
+  });
+  const job = jobQueue.add(sender, async () => {
+    await acked;
+    await react(sock, remoteJid, msg.key, '⚙️');
+    return processMedia(sock, msg, remoteJid, mediaSpec, maxBytes, { cut, sourceMsg });
+  });
+  if (!job.accepted) {
+    await sock.sendMessage(
+      remoteJid,
+      { text: `Sırada zaten ${job.userPending} işin var, onlar bitince tekrar gönder 🙏` },
+      { quoted: msg },
+    );
+    return;
+  }
+
+  // Don't await the job itself: the next messages must be counted right away
+  // so their queue position is correct.
+  job.done.catch((err) => console.error('[StickerBot] Kuyruk işi başarısız:', err));
+  try {
+    await react(sock, remoteJid, msg.key, '⏳');
+  } finally {
+    markAcked();
+  }
+  if (job.ahead > 0) {
+    await sock.sendMessage(
+      remoteJid,
+      { text: `⏳ Sıradasın: ${job.ahead + 1}. (önünde ${job.ahead} iş var)` },
+      { quoted: msg },
+    );
+  }
 }
 
 /**
@@ -336,10 +369,26 @@ export function detectMediaInput(content, text) {
 }
 
 /**
- * Start the WhatsApp socket client with auto-reconnect.
+ * Reconnect after a short delay; if starting fails (e.g. no internet), keep
+ * retrying instead of crashing the process and taking the other numbers down.
+ * @param {(typeof config.accounts)[number]} account
+ * @param {number} delayMs
  */
-export async function startBot() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth_info');
+function scheduleRestart(account, delayMs) {
+  setTimeout(() => {
+    startBot(account).catch((err) => {
+      console.error(`${tag(account)} Yeniden bağlanamadı, 30 sn sonra tekrar denenecek:`, err.message);
+      scheduleRestart(account, 30_000);
+    });
+  }, delayMs);
+}
+
+/**
+ * Start the WhatsApp socket client for one linked number, with auto-reconnect.
+ * @param {(typeof config.accounts)[number]} account
+ */
+export async function startBot(account) {
+  const { state, saveCreds } = await useMultiFileAuthState(account.authDir);
   const { version } = await fetchLatestBaileysVersion();
 
   const sock = makeWASocket({
@@ -352,42 +401,39 @@ export async function startBot() {
   sock.ev.on('creds.update', saveCreds);
 
   // Optional: link with an 8-character code instead of scanning a QR.
-  if (config.pairingPhone && !sock.authState.creds.registered) {
+  if (account.pairingPhone && !sock.authState.creds.registered) {
     setTimeout(async () => {
       try {
-        const code = await sock.requestPairingCode(config.pairingPhone);
+        const code = await sock.requestPairingCode(account.pairingPhone);
         console.log(
-          `\nEşleştirme kodu: ${code}\nWhatsApp > Bağlı cihazlar > Cihaz bağla > "Bunun yerine telefon numarasıyla bağla" ve bu kodu gir.`,
+          `\n${tag(account)} Eşleştirme kodu: ${code}\nWhatsApp > Bağlı cihazlar > Cihaz bağla > "Bunun yerine telefon numarasıyla bağla" ve bu kodu gir.`,
         );
       } catch (err) {
-        console.error('[StickerBot] Eşleştirme kodu alınamadı:', err.message);
+        console.error(`${tag(account)} Eşleştirme kodu alınamadı:`, err.message);
       }
     }, 3000);
   }
 
   sock.ev.on('connection.update', (update) => {
     const { connection, lastDisconnect, qr } = update;
-    if (qr && !config.pairingPhone) {
-      console.log('\nWhatsApp > Bağlı cihazlar > Cihaz bağla ile bu QR kodu okut:');
+    if (qr && !account.pairingPhone) {
+      console.log(`\n${tag(account)} WhatsApp > Bağlı cihazlar > Cihaz bağla ile bu QR kodu okut:`);
       qrcode.generate(qr, { small: true });
     }
     if (connection === 'close') {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
       console.warn(
-        `[StickerBot] Bağlantı kapandı (kod=${statusCode}). Yeniden bağlanılacak mı: ${shouldReconnect}`,
+        `${tag(account)} Bağlantı kapandı (kod=${statusCode}). Yeniden bağlanılacak mı: ${shouldReconnect}`,
       );
       if (shouldReconnect) {
-        setTimeout(() => startBot(), 3000);
+        scheduleRestart(account, 3000);
       }
     } else if (connection === 'open') {
-      console.log('[StickerBot] WhatsApp\'a bağlandı.');
-      if (
-        config.allowedGroupJids.length === 0 &&
-        config.allowedGroupNames.length === 0
-      ) {
+      console.log(`${tag(account)} WhatsApp'a bağlandı.`);
+      if (account.allowedGroupJids.length === 0 && account.allowedGroupNames.length === 0) {
         console.log(
-          '[StickerBot] Henüz grup ayarlanmadı. Kendi telefonundan gruba "!id" yaz, gelen JID\'yi .env dosyasına ekle.',
+          `${tag(account)} Henüz grup ayarlanmadı. Bu numaranın telefonundan gruba "!id" yaz, gelen JID'yi .env dosyasındaki ${account.envPrefix}ALLOWED_GROUP_JIDS satırına ekle.`,
         );
       }
     }
@@ -396,7 +442,11 @@ export async function startBot() {
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;
     for (const msg of messages) {
-      await handleMessage(sock, msg);
+      try {
+        await handleMessage(sock, msg, account);
+      } catch (err) {
+        console.error(`${tag(account)} Mesaj işlenemedi:`, err);
+      }
     }
   });
 }

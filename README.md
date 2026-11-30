@@ -50,7 +50,7 @@ Mesaj ──► izinli grup mu? ──► link / medya / !kes var mı?
 
 - **WhatsApp bağlantısı:** [Baileys](https://github.com/WhiskeySockets/Baileys) — bot, WhatsApp'a "Bağlı cihaz" olarak bağlanır (WhatsApp Web gibi).
 - **Arka plan silme:** [rembg](https://github.com/danielgatis/rembg) + `u2net_human_seg` modeli (insanı tutar, eşyaları siler). Her istekte ayrı bir süreç olarak çalışır ve iş bitince kapanır; model RAM'de sürekli durmaz.
-- **İşler sırayla:** Aynı anda tek dönüştürme yapılır, tek çekirdekli sunucuları boğmaz.
+- **İşler sırayla:** Aynı anda tek dönüştürme yapılır, tek çekirdekli sunucuları boğmaz. Önünde iş varsa bot "Sıradasın: 3." diye yazar, sıra gelince ⏳ tepkisi ⚙️ olur; bir kişi aynı anda en fazla 3 iş bekletebilir (`MAX_PENDING_PER_USER`).
 
 ## 🚀 Kurulum
 
@@ -90,6 +90,24 @@ npm start
 
 QR ve `!id` adımları Docker ile aynı.
 
+### İkinci numara (ör. arkadaşının hesabı)
+
+Bot sadece bağlı olduğu numaranın bulunduğu grupları görür. Arkadaşın kendi gruplarında da kullanmak istiyorsa onun numarası da **aynı bota** bağlanır. Ayrı konteyner açılmaz, iki numaranın işleri aynı sırada tek tek yapılır. Yani sunucudaki yük (en fazla 1 GB / yarım çekirdek) numara eklenince artmaz.
+
+1. `.env` dosyasına ekle (`ARKADAS_` öneki ismin büyük harfli hâli):
+   ```bash
+   EXTRA_ACCOUNTS=arkadas
+   ARKADAS_PAIRING_PHONE=905551234567   # arkadaşının numarası
+   ARKADAS_ALLOWED_GROUP_JIDS=
+   ```
+2. `docker compose up -d --force-recreate` ve `docker compose logs -f`. `[StickerBot:arkadas] Eşleştirme kodu: ...` satırı çıkar.
+3. Arkadaşın o sırada telefonunun başında olsun (kod birkaç dakika geçerli). **WhatsApp → Bağlı cihazlar → Cihaz bağla → "Bunun yerine telefon numarasıyla bağla"** deyip kodu girsin.
+4. Arkadaşın kendi grubuna **kendi telefonundan** `!id` yazsın, gelen JID'yi `ARKADAS_ALLOWED_GROUP_JIDS` satırına ekle ve tekrar `docker compose up -d --force-recreate`.
+
+Oturumu `auth_info/arkadas/` içinde durur. Arkadaşın **Bağlı cihazlar → Çıkış yap** derse sadece onun numarası durur, seninki çalışmaya devam eder.
+
+> 🔐 Arkadaşına söyle: bağlı cihaz olarak sunucun onun **tüm** WhatsApp mesajlarını teknik olarak alabilir ve `auth_info/arkadas/` onun hesabının anahtarıdır. İstediği an çıkış yapabilir. Hesap kısıtlama riski (aşağıdaki uyarı) onun numarası için de geçerli.
+
 ## 🔧 Ayarlar (`.env`)
 
 | Değişken | Varsayılan | Açıklama |
@@ -99,13 +117,18 @@ QR ve `!id` adımları Docker ile aynı.
 | `STICKER_PACK_NAME` / `STICKER_AUTHOR` | — | Çıkartmanın paket adı / yazarı |
 | `MAX_VIDEO_SECONDS` | `8` | Animasyonlu çıkartmanın en uzun süresi |
 | `MAX_INPUT_MB` | `30` | İşlenecek en büyük dosya |
+| `MAX_PENDING_PER_USER` | `3` | Bir kişinin sırada bekletebileceği en fazla iş |
 | `CUTOUT_ENABLED` | `true` | `!kes` özelliğini aç/kapat |
 | `CUTOUT_MODEL` | `u2net_human_seg` | `isnet-general-use` eşyaları da tutar ama daha çok RAM ister |
 | `PAIRING_PHONE` | — | QR yerine 8 haneli kodla bağlanmak için numara (ülke koduyla, `+` olmadan) |
+| `EXTRA_ACCOUNTS` | — | Ek numaraların isimleri, virgülle (ör. `arkadas`). Her biri `ISIM_ALLOWED_GROUP_JIDS`, `ISIM_PAIRING_PHONE` gibi önekli ayarları kullanır |
 
 ## 📊 Kaynak kullanımı
 
-Yarım çekirdek / 1 GB sınırlı konteynerde ölçüldü:
+Yarım çekirdek / 1 GB sınırlı konteynerde ölçüldü. Sınırlar tüm numaraların toplamıdır.
+
+Sunucudaki diğer uygulamaları korumak için: işlemci sıkışınca onlar önceliklidir (`cpu_shares`), sunucunun belleği biterse çekirdek önce botu kapatır (`oom_score_adj`). Bot kendi sınırını aşarsa sadece bot yeniden başlar.
+
 
 | Durum | RAM | Süre |
 |---|---|---|

@@ -1,7 +1,11 @@
-# Sunucuyu başka projelerle paylaşıyorsan onları korumak için sıkı sınırlar:
+# Sunucudaki diğer uygulamaları korumak için sıkı sınırlar:
 # - port açılmaz (bot WhatsApp'a kendisi bağlanır)
-# - en fazla 1 GB RAM (!kes sırasında ~800 MB'a çıkar, normalde ~150 MB), yarım çekirdek
+# - en fazla 1 GB RAM (!kes sırasında ~550 MB'a çıkar, normalde ~150 MB), en fazla 0.6 çekirdek (sunucu tek çekirdekli: en az 0.4 çekirdek hep diğer uygulamalara kalır)
+# - işlemci sıkışınca diğer uygulamalar önceliklidir (cpu_shares)
+# - sunucunun belleği biterse çekirdek önce botu kapatır, diğer uygulamaları değil (oom_score_adj)
 # - loglar en fazla 10 MB yer kaplar
+# İkinci numara (EXTRA_ACCOUNTS) da bu konteynerde, aynı sırada çalışır: sınırlar toplamdır,
+# numara eklemek yükü artırmaz.
 services:
   sticker-bot:
     build: .
@@ -13,7 +17,9 @@ services:
       - ./auth_info:/app/auth_info
     mem_limit: 1g
     memswap_limit: 1g
-    cpus: 0.5
+    cpus: 0.6
+    cpu_shares: 256
+    oom_score_adj: 1000
     pids_limit: 128
     logging:
       driver: json-file

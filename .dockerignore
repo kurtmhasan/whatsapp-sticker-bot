@@ -1,6 +1,7 @@
 node_modules
 auth_info
 .env
+.env.*
 .git
 test
 *.log
